@@ -1,0 +1,1 @@
+SMTP test from {product_name}

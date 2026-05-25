@@ -1,0 +1,16 @@
+{% extends "base_layout.html" %}
+{% block content %}
+<h2 style="margin-top:0;">{event_title}</h2>
+<p style="white-space: pre-wrap;">{event_body}</p>
+{% if action_url %}
+<div style="text-align: center; margin: 24px 0;">
+  <a href="{action_url}" class="btn">{action_label}</a>
+</div>
+{% endif %}
+<p style="font-size: 12px; color: #94a3b8; margin-top: 32px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
+  You're receiving this because email is enabled for <strong>{type_label}</strong> notifications.
+  {% if preferences_url %}
+  Manage your notification preferences <a href="{preferences_url}" style="color: {{ brand_accent_color | default('#E94560') }};">here</a>.
+  {% endif %}
+</p>
+{% endblock %}
