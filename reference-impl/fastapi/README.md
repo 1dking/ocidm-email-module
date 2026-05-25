@@ -41,6 +41,16 @@ The Email Module spec [SECURITY.md Rule 12](../../SECURITY.md) mandates the test
 4. Update the admin UI: remove the recipient input. Display the authenticated user's email read-only.
 5. Verify in your verification gate that POSTing a different recipient is silently ignored.
 
+### AdminInvitePage.tsx (fresh authored)
+
+OSM does not include a React UI for the admin invite endpoint (the backend endpoint exists at `auth/router.py:595` but was never paired with frontend code — OSM's `AdminTeamPage.tsx` is a team setup/tracking page, not an invite form). This reference impl authors `frontend/src/pages/AdminInvitePage.tsx` fresh against the spec contract:
+
+- POSTs to `/api/auth/admin/users` with `{email, full_name, send_invite}`.
+- Always surfaces `invite_link` from the response per Rule 11, regardless of `email_sent` status.
+- Shows distinct UI states: email-sent success, email-failed-but-link-available fallback, send_invite=false (manual share path).
+
+Consumers porting from OSM directly need to author equivalent UI; OSM has no reference to copy from. The fresh-write here exercises the Rule 11 contract end-to-end so any port has a worked example.
+
 ## What this reference covers
 
 | Module surface | Files |

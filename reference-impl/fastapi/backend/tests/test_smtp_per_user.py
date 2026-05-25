@@ -122,7 +122,7 @@ async def test_list_configs_scoped_to_user(
 
 
 @pytest.mark.asyncio
-async def test_viewer_cannot_create_config(
+async def test_readonly_user_cannot_create_config(
     client: AsyncClient, readonly_user: User
 ):
     """A non-admin / read-only user cannot create SMTP configs.
