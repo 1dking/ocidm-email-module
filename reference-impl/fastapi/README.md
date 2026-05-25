@@ -2,7 +2,11 @@
 
 This is the OSM-derived reference port of the OCIDM Email Module spec at [../../spec/](../../spec/). The spec is the contract; this port is one valid implementation.
 
-## ⚠ Rule 9 fix applied at extraction (security relevant)
+## Known OSM deviations from spec corrected in this reference
+
+Two production-security gaps were discovered during extraction and fixed in this reference port. Both are tracked as separate OSM upstream remediation workstreams in O-Brain. Consumers porting from OSM source directly should patch both.
+
+### ⚠ Rule 9 fix applied at extraction (security relevant)
 
 OSM's production source (commit `3180bb5`, May 17, 2026) stores the **plaintext password reset token** in `password_reset_tokens.token`. The Email Module spec [SECURITY.md Rule 9](../../SECURITY.md) mandates SHA-256 hashes are stored, never plaintext tokens.
 
@@ -18,6 +22,24 @@ This reference port **fixes the deviation** at the storage layer:
 3. Deploy app code that writes `token_hash` (hash the plaintext before INSERT, hash on lookup).
 4. Drop the `token` column after one TTL cycle (~1 hour for default 1h reset TTL).
 5. Verify with a test reset flow end-to-end.
+
+### ⚠ Rule 12 fix applied at extraction (test-send recipient)
+
+OSM's production code (commit `3180bb5`) accepts an arbitrary `to_email` field in the SMTP `/test` endpoint — a spam-vector risk. An authenticated admin (or attacker with stolen admin creds) can POST `{smtp_config_id: ..., to_email: "victim@example.com"}` and use the admin's SMTP credentials to mail an arbitrary recipient under the org's legitimate from-domain (passes SPF/DKIM). The "Send Test Email" UI exposes a recipient input field anyone can edit.
+
+The Email Module spec [SECURITY.md Rule 12](../../SECURITY.md) mandates the test-send recipient is always the authenticated user, server-controlled, never client-supplied. This reference port **fixes the deviation** at three surfaces:
+
+- `email/schemas.py` — `TestEmailRequest` schema removed the `to_email` field. Body now accepts only `smtp_config_id`.
+- `email/router.py` — `/test` and `/templates/{key}/test` endpoints read recipient from `request.user.email` server-side. Any client-supplied body field is ignored.
+- `frontend/src/components/SmtpSettings.tsx` + `EmailTemplatesSettings.tsx` — removed the recipient input. UI shows the authenticated user's email as read-only confirmation.
+
+**Consumers porting from OSM source directly MUST patch** the same gap:
+
+1. Remove `to_email` from the `TestEmailRequest` (and `TemplateTestBody`) Pydantic schemas.
+2. Hardcode the recipient to `current_user.email` server-side in the test endpoints.
+3. Audit production logs for prior misuse — grep SMTP send logs for outbound test emails to addresses that don't match the requesting admin's own email.
+4. Update the admin UI: remove the recipient input. Display the authenticated user's email read-only.
+5. Verify in your verification gate that POSTing a different recipient is silently ignored.
 
 ## What this reference covers
 

@@ -1,0 +1,349 @@
+/**
+ * SmtpSettings — per-user SMTP CRUD admin UI.
+ *
+ * API CONTRACT (consumer must provide):
+ *   GET    /api/email/configs                  → list user's configs
+ *   POST   /api/email/configs                  → create
+ *   PUT    /api/email/configs/:id              → update (password omitted = preserve)
+ *   DELETE /api/email/configs/:id              → delete
+ *   POST   /api/email/configs/:id/test         → send test email
+ *
+ * RULE 12 APPLIED — test-send recipient is server-controlled.
+ * OSM's source had a `to_email` input field in the test UI; the reference
+ * removes it. The backend always sends to request.user.email. The UI shows
+ * the recipient as read-only confirmation.
+ *
+ * IMPORT ASSUMPTIONS:
+ *   @/api/integrations → typed API functions for SMTP CRUD. Replace with
+ *                        your client's call sites.
+ *   @/types/models     → SmtpConfig TS type matching SmtpConfigResponse.
+ *   @/stores/authStore → returns user (email shown read-only on test row).
+ *   @tanstack/react-query, lucide-react, sonner — see frontend/README.md.
+ *
+ * Extracted from OSM (commit 3180bb5) with Rule 12 fix applied.
+ */
+import { useState } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Plus, Trash2, Send, Star, Pencil } from 'lucide-react'
+import {
+  listSmtpConfigs,
+  createSmtpConfig,
+  updateSmtpConfig,
+  deleteSmtpConfig,
+  sendTestEmail,
+} from '@/api/integrations'
+import { useAuthStore } from '@/stores/authStore'
+import type { SmtpConfig } from '@/types/models'
+
+interface FormState {
+  name: string
+  host: string
+  port: number
+  username: string
+  password: string
+  from_email: string
+  from_name: string
+  use_tls: boolean
+  is_default: boolean
+}
+
+const EMPTY_FORM: FormState = {
+  name: '',
+  host: '',
+  port: 587,
+  username: '',
+  password: '',
+  from_email: '',
+  from_name: '',
+  use_tls: true,
+  is_default: false,
+}
+
+export default function SmtpSettings() {
+  const queryClient = useQueryClient()
+  const { user } = useAuthStore()
+  const [showForm, setShowForm] = useState(false)
+  // null = add mode; a UUID = edit mode for that config
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingUsername, setEditingUsername] = useState<string>('')
+  const [testConfigId, setTestConfigId] = useState<string | null>(null)
+  const [msg, setMsg] = useState('')
+  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+
+  const isEditing = editingId !== null
+
+  const { data } = useQuery({
+    queryKey: ['smtp-configs'],
+    queryFn: listSmtpConfigs,
+  })
+
+  const resetAndClose = () => {
+    setShowForm(false)
+    setEditingId(null)
+    setEditingUsername('')
+    setForm(EMPTY_FORM)
+  }
+
+  const createMutation = useMutation({
+    mutationFn: () => createSmtpConfig(form),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['smtp-configs'] })
+      resetAndClose()
+      setMsg('Configuration added')
+      setTimeout(() => setMsg(''), 3000)
+    },
+    onError: () => {
+      setMsg('Save failed')
+      setTimeout(() => setMsg(''), 3000)
+    },
+  })
+
+  const updateMutation = useMutation({
+    mutationFn: () => {
+      // Omit password from PUT body when blank — backend preserves the
+      // stored value if the key is absent or null. Defense in depth on
+      // both sides.
+      const { password, ...rest } = form
+      const body = password ? { ...rest, password } : rest
+      return updateSmtpConfig(editingId!, body)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['smtp-configs'] })
+      resetAndClose()
+      setMsg('Configuration updated')
+      setTimeout(() => setMsg(''), 3000)
+    },
+    onError: () => {
+      setMsg('Update failed')
+      setTimeout(() => setMsg(''), 3000)
+    },
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: deleteSmtpConfig,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['smtp-configs'] }),
+  })
+
+  // RULE 12: sendTestEmail takes ONLY the configId. No recipient arg.
+  // Backend always sends to request.user.email server-side.
+  const testMutation = useMutation({
+    mutationFn: (configId: string) => sendTestEmail(configId),
+    onSuccess: () => {
+      setMsg(`Test email sent to ${user?.email}`)
+      setTestConfigId(null)
+      setTimeout(() => setMsg(''), 3000)
+    },
+    onError: () => {
+      setMsg('Failed to send test email')
+      setTimeout(() => setMsg(''), 3000)
+    },
+  })
+
+  const handleAdd = () => {
+    setEditingId(null)
+    setEditingUsername('')
+    setForm(EMPTY_FORM)
+    setShowForm(true)
+  }
+
+  const handleEdit = (config: SmtpConfig) => {
+    setEditingId(config.id)
+    setEditingUsername(config.username)
+    setForm({
+      name: config.name,
+      host: config.host,
+      port: config.port,
+      username: config.username,
+      password: '',  // never pre-populate; placeholder handles UX
+      from_email: config.from_email,
+      from_name: config.from_name,
+      use_tls: config.use_tls,
+      is_default: config.is_default,
+    })
+    setShowForm(true)
+  }
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (isEditing) {
+      updateMutation.mutate()
+    } else {
+      createMutation.mutate()
+    }
+  }
+
+  const configs: SmtpConfig[] = data?.data ?? []
+  const submitting = createMutation.isPending || updateMutation.isPending
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100">SMTP Email Configuration</h2>
+        <button
+          onClick={() => (showForm ? resetAndClose() : handleAdd())}
+          className="flex items-center gap-1.5 px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+        >
+          <Plus className="w-4 h-4" />
+          Add Config
+        </button>
+      </div>
+
+      {msg && (
+        <div className="bg-blue-50 dark:bg-blue-900/30 border border-blue-200 rounded-lg p-3 text-sm text-blue-700">{msg}</div>
+      )}
+
+      {showForm && (
+        <form
+          onSubmit={handleSubmit}
+          className="bg-white dark:bg-gray-900 border rounded-lg p-5 space-y-4"
+        >
+          <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+            {isEditing
+              ? `Edit SMTP Configuration: ${editingUsername}`
+              : 'Add SMTP Configuration'}
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name</label>
+              <input type="text" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g., Company SMTP" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Host</label>
+              <input type="text" required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="smtp.dreamhost.com" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Port</label>
+              <input type="number" required value={form.port} onChange={(e) => setForm({ ...form, port: parseInt(e.target.value) })}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Username</label>
+              <input type="text" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password</label>
+              <input
+                type="password"
+                required={!isEditing}
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder={isEditing ? '•••••• (leave blank to keep current)' : ''}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {isEditing && (
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Only fill this in if you want to change the password.
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">From Email</label>
+              <input type="email" required value={form.from_email} onChange={(e) => setForm({ ...form, from_email: e.target.value })}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">From Name</label>
+              <input type="text" required value={form.from_name} onChange={(e) => setForm({ ...form, from_name: e.target.value })}
+                className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.use_tls} onChange={(e) => setForm({ ...form, use_tls: e.target.checked })} />
+              Use TLS
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.is_default} onChange={(e) => setForm({ ...form, is_default: e.target.checked })} />
+              Set as default
+            </label>
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" disabled={submitting}
+              className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+              {submitting
+                ? 'Saving...'
+                : isEditing
+                  ? 'Save Changes'
+                  : 'Save Configuration'}
+            </button>
+            <button type="button" onClick={resetAndClose}
+              className="px-4 py-2 text-sm border rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800">Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* Config list */}
+      <div className="space-y-3">
+        {configs.map((config) => (
+          <div key={config.id} className="bg-white dark:bg-gray-900 border rounded-lg p-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-medium text-gray-900 dark:text-gray-100">{config.name}</h3>
+                  {config.is_default && (
+                    <span className="flex items-center gap-1 text-xs bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full">
+                      <Star className="w-3 h-3" /> Default
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                  {config.host}:{config.port} &middot; {config.from_email}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleEdit(config)}
+                  title="Edit configuration"
+                  className="p-1 text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 rounded"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setTestConfigId(config.id)}
+                  className="flex items-center gap-1 px-2 py-1 text-xs border rounded hover:bg-gray-50 dark:hover:bg-gray-800"
+                >
+                  <Send className="w-3 h-3" /> Test
+                </button>
+                <button
+                  onClick={() => { if (confirm('Delete this SMTP config?')) deleteMutation.mutate(config.id) }}
+                  className="p-1 text-red-500 hover:bg-red-50 rounded"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {testConfigId === config.id && (
+              <div className="mt-3 p-3 bg-gray-50 dark:bg-gray-800 rounded space-y-2">
+                <p className="text-xs text-gray-600 dark:text-gray-400">
+                  Test email will be sent to <strong>{user?.email}</strong> (server-controlled, per Rule 12).
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => testMutation.mutate(config.id)}
+                    disabled={testMutation.isPending}
+                    className="px-3 py-1.5 text-sm bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {testMutation.isPending ? 'Sending...' : 'Send Test Email'}
+                  </button>
+                  <button onClick={() => setTestConfigId(null)} className="px-2 py-1.5 text-sm border rounded-md hover:bg-gray-50 dark:hover:bg-gray-800">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+
+        {configs.length === 0 && !showForm && (
+          <p className="text-center text-gray-400 dark:text-gray-500 py-8 text-sm">
+            No SMTP configurations yet. Add one to start sending emails.
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
